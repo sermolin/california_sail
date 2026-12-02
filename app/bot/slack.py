@@ -11,11 +11,12 @@ POST /slack/events on the deployed service):
   /zones    <region_id>              List zones in a region
   /profiles                          List sailor profiles
   /reset                             Clear your conversation history
+  /backend  [openrouter|claude]     Show which AI this chat uses, or switch it
 
 Natural language
 ----------------
-Direct messages and @-mentions are routed to the AI agent (same OpenRouter
-agent used by the Telegram bot). Requires OPENROUTER_API_KEY.
+Direct messages and @-mentions are routed to the AI agent (same agent
+used by the Telegram bot). Requires AGENT_BACKEND and the matching API key.
 
 Configuration
 -------------
@@ -34,7 +35,7 @@ import os
 import re
 
 import app.mcp.tools as _tools
-from app.bot.agent import reset_history, run_agent
+from app.bot.agent import apply_backend_command, reset_history, run_agent
 from app.bot.slack_formatters import (
     format_compare,
     format_explain,
@@ -267,6 +268,14 @@ def _register_handlers(app) -> None:  # app: AsyncApp
             _log.exception("slack /explain failed")
             await respond(f"Could not explain score: {exc}")
 
+    @app.command("/backend")
+    async def cmd_backend(ack, body, respond):
+        await ack()
+        user_id = body.get("user_id", "")
+        if not user_id:
+            return
+        await respond(apply_backend_command(_slack_uid(user_id), body.get("text", "")))
+
     @app.command("/reset")
     async def cmd_reset(ack, body, respond):
         await ack()
@@ -307,14 +316,15 @@ def _register_handlers(app) -> None:  # app: AsyncApp
 # ---------------------------------------------------------------------------
 
 async def _run_nl_agent(user_id: str, text: str, say) -> None:
-    """Run the OpenRouter agent for a user message and post the reply."""
+    """Run the configured agent for a user message and post the reply."""
     try:
         reply = await asyncio.to_thread(run_agent, _slack_uid(user_id), text)
     except RuntimeError as exc:
         _log.warning("Slack agent unavailable: %s", exc)
         await say(
             "The AI agent is not configured yet.\n\n"
-            "Ask your admin to set `OPENROUTER_API_KEY`, or use slash commands:\n"
+            "Ask your admin to set `AGENT_BACKEND` and the matching API key, "
+            "or use slash commands:\n"
             "`/compare sf-bay` — rank all SF Bay zones\n"
             "`/forecast city-front` — forecast for a zone\n"
             "`/warnings sf-bay` — active marine warnings"

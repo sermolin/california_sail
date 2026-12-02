@@ -78,7 +78,7 @@ SLACK_SIGNING_SECRET=
 
 # ── NL agent (OpenRouter) ────────────────────────────────────────
 OPENROUTER_API_KEY=
-OPENROUTER_MODEL=anthropic/claude-3-haiku
+OPENROUTER_MODEL=anthropic/claude-haiku-4.5
 AGENT_MAX_HISTORY=20
 AGENT_TTL_MINUTES=30
 ```

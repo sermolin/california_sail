@@ -16,8 +16,11 @@ Cloud Run services:
   california-sail-ui   ← Streamlit UI  (Dockerfile.ui)
   california-sail-api  ← FastAPI/bot   (Dockerfile.api)
 
-Secret Manager:
-  TELEGRAM_BOT_TOKEN   ← read by california-sail-api
+Secret Manager (read by california-sail-api):
+  TELEGRAM_BOT_TOKEN
+  SLACK_BOT_TOKEN
+  SLACK_SIGNING_SECRET
+  OPENROUTER_API_KEY
 
 Cloud Build:
   cloudbuild.ui.yaml   ← builds Dockerfile.ui
@@ -50,7 +53,7 @@ Public URL: `https://california-sail-ui-<hash>-uw.a.run.app`
 | Port | 8080 |
 | Memory | 512 Mi |
 | Command | `uvicorn app.api.main:app --host 0.0.0.0 --port $PORT` |
-| Env vars | `WEBHOOK_URL` (set automatically by deploy script), secret `TELEGRAM_BOT_TOKEN` |
+| Env vars | `WEBHOOK_URL` (set automatically by deploy script); secrets `TELEGRAM_BOT_TOKEN`, `SLACK_BOT_TOKEN`, `SLACK_SIGNING_SECRET`, `OPENROUTER_API_KEY` |
 | Auth | Allow unauthenticated |
 
 Public URL: `https://california-sail-api-<hash>-uw.a.run.app`
@@ -205,25 +208,56 @@ gcloud artifacts repositories create california-sail \
 gcloud auth configure-docker us-west1-docker.pkg.dev
 ```
 
-### 5. Store the Telegram bot token in Secret Manager
+### 5. Store API secrets in Secret Manager
+
+Create one secret per name. Values come from `.env` (`TELEGRAM_BOT_TOKEN`, `SLACK_BOT_TOKEN`, `SLACK_SIGNING_SECRET`, `OPENROUTER_API_KEY`). Run this from the repo root. It does not print the values.
 
 ```bash
-# Create the secret (first time only)
-gcloud secrets create TELEGRAM_BOT_TOKEN --project=sermolin-2026
+python3 - << 'PY'
+import subprocess
+from pathlib import Path
 
-# Add the secret value
-echo -n "<your-bot-token>" | \
-  gcloud secrets versions add TELEGRAM_BOT_TOKEN --data-file=- --project=sermolin-2026
+vals = {}
+for line in Path(".env").read_text().splitlines():
+    line = line.strip()
+    if not line or line.startswith("#") or "=" not in line:
+        continue
+    key, value = line.split("=", 1)
+    vals[key] = value.strip().strip('"').strip("'")
+
+names = (
+    "TELEGRAM_BOT_TOKEN",
+    "SLACK_BOT_TOKEN",
+    "SLACK_SIGNING_SECRET",
+    "OPENROUTER_API_KEY",
+)
+for name in names:
+    if not vals.get(name):
+        raise SystemExit(f"{name} is empty in .env")
+    subprocess.run(
+        ["gcloud", "secrets", "create", name, "--data-file=-", "--project=sermolin-2026"],
+        input=vals[name].encode(),
+        check=True,
+    )
+PY
 ```
 
-### 6. Grant the compute service account access to the secret
+If a secret already exists, add a version instead of creating it:
+
+```bash
+gcloud secrets versions add SECRET_NAME --data-file=- --project=sermolin-2026
+```
+
+### 6. Grant the compute service account access to the secrets
 
 ```bash
 PROJECT_NUMBER=$(gcloud projects describe sermolin-2026 --format='value(projectNumber)')
-gcloud secrets add-iam-policy-binding TELEGRAM_BOT_TOKEN \
-  --member="serviceAccount:${PROJECT_NUMBER}-compute@developer.gserviceaccount.com" \
-  --role="roles/secretmanager.secretAccessor" \
-  --project=sermolin-2026
+for SECRET in TELEGRAM_BOT_TOKEN SLACK_BOT_TOKEN SLACK_SIGNING_SECRET OPENROUTER_API_KEY; do
+  gcloud secrets add-iam-policy-binding "$SECRET" \
+    --member="serviceAccount:${PROJECT_NUMBER}-compute@developer.gserviceaccount.com" \
+    --role="roles/secretmanager.secretAccessor" \
+    --project=sermolin-2026
+done
 ```
 
 ### 7. Run the deploy script
@@ -231,6 +265,8 @@ gcloud secrets add-iam-policy-binding TELEGRAM_BOT_TOKEN \
 ```bash
 ./scripts/deploy.sh
 ```
+
+The script prints the API URL. Slack will not receive events until every slash command and **Event Subscriptions** use `https://<that-url>/slack/events`. A delete-and-recreate assigns a new URL, so the previous Slack request URL stops working. Leave Socket Mode off. Telegram registers its webhook from `WEBHOOK_URL` on startup.
 
 ---
 

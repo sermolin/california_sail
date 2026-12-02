@@ -8,19 +8,11 @@
 #          --repository-format=docker \
 #          --location=us-west1 \
 #          --project=sermolin-2026
-#   3. Store bot/API secrets in Secret Manager (Telegram, Slack, OpenRouter):
-#        for S in TELEGRAM_BOT_TOKEN SLACK_BOT_TOKEN SLACK_SIGNING_SECRET OPENROUTER_API_KEY; do
-#          gcloud secrets create "$S" --project=sermolin-2026 || true
-#          # then: printf '%s' "$VALUE" | gcloud secrets versions add "$S" --data-file=- --project=sermolin-2026
-#        done
-#   4. Grant Cloud Run service account access to each secret:
-#        PROJECT_NUMBER=$(gcloud projects describe sermolin-2026 --format='value(projectNumber)')
-#        for S in TELEGRAM_BOT_TOKEN SLACK_BOT_TOKEN SLACK_SIGNING_SECRET OPENROUTER_API_KEY; do
-#          gcloud secrets add-iam-policy-binding "$S" \
-#            --member="serviceAccount:${PROJECT_NUMBER}-compute@developer.gserviceaccount.com" \
-#            --role="roles/secretmanager.secretAccessor" \
-#            --project=sermolin-2026
-#        done
+#   3. Store these secrets in Secret Manager (see doc/deployment.md):
+#        TELEGRAM_BOT_TOKEN, SLACK_BOT_TOKEN, SLACK_SIGNING_SECRET, OPENROUTER_API_KEY
+#        ANTHROPIC_API_KEY is required. The API defaults to the Claude Code backend.
+#   4. Grant the Cloud Run service account roles/secretmanager.secretAccessor
+#      on each of those secrets.
 #
 # Usage:
 #   ./scripts/deploy.sh            # deploy both services
@@ -72,10 +64,16 @@ deploy_api() {
     --project "${PROJECT_ID}" \
     .
 
-  # Non-secret model slug (override with OPENROUTER_MODEL=... when invoking deploy.sh)
-  OPENROUTER_MODEL="${OPENROUTER_MODEL:-anthropic/claude-haiku-4.5}"
-
   echo "==> Deploying california-sail-api to Cloud Run"
+  # One harness process needs about 1 GiB, so the service is sized for a
+  # single concurrent chat. OpenRouter turns use the same limit.
+  SECRETS="TELEGRAM_BOT_TOKEN=TELEGRAM_BOT_TOKEN:latest,SLACK_BOT_TOKEN=SLACK_BOT_TOKEN:latest,SLACK_SIGNING_SECRET=SLACK_SIGNING_SECRET:latest,OPENROUTER_API_KEY=OPENROUTER_API_KEY:latest"
+  if gcloud secrets describe ANTHROPIC_API_KEY --project "${PROJECT_ID}" >/dev/null 2>&1; then
+    SECRETS="${SECRETS},ANTHROPIC_API_KEY=ANTHROPIC_API_KEY:latest"
+  fi
+  # Claude Code is the default. Export AGENT_BACKEND=openrouter before
+  # running this script to deploy the web backend instead.
+  ENV_VARS="PYTHONPATH=/app,AGENT_BACKEND=${AGENT_BACKEND:-claude}"
   gcloud run deploy california-sail-api \
     --image "${IMAGE}" \
     --region "${REGION}" \
@@ -83,13 +81,13 @@ deploy_api() {
     --platform managed \
     --allow-unauthenticated \
     --port 8080 \
-    --memory 512Mi \
+    --memory 2Gi \
     --cpu 1 \
-    --min-instances 1 \
+    --concurrency 1 \
+    --min-instances 0 \
     --max-instances 5 \
-    --no-cpu-throttling \
-    --set-env-vars "PYTHONPATH=/app,OPENROUTER_MODEL=${OPENROUTER_MODEL}" \
-    --update-secrets "TELEGRAM_BOT_TOKEN=TELEGRAM_BOT_TOKEN:latest,SLACK_BOT_TOKEN=SLACK_BOT_TOKEN:latest,SLACK_SIGNING_SECRET=SLACK_SIGNING_SECRET:latest,OPENROUTER_API_KEY=OPENROUTER_API_KEY:latest"
+    --set-env-vars "${ENV_VARS}" \
+    --update-secrets "${SECRETS}"
 
   # Retrieve the deployed service URL and register it as WEBHOOK_URL
   SERVICE_URL=$(gcloud run services describe california-sail-api \
@@ -105,8 +103,6 @@ deploy_api() {
     --update-env-vars "WEBHOOK_URL=${SERVICE_URL}"
 
   echo "==> Telegram webhook will be registered automatically on next service startup."
-  echo "    Slack Request URL (Event Subscriptions + Slash Commands):"
-  echo "    ${SERVICE_URL}/slack/events"
   echo "    To trigger a restart: gcloud run services update california-sail-api --region ${REGION} --project ${PROJECT_ID} --update-env-vars NO_OP=$(date +%s)"
 }
 

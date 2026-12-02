@@ -14,6 +14,7 @@ California Sail is a sailing-conditions decision-support platform. It fetches re
 | [Local Setup](local-setup.md) | Prerequisites, virtual environment, environment variables, run commands |
 | [Deployment](deployment.md) | GCP Cloud Run, Artifact Registry, Cloud Build, Secret Manager, `deploy.sh` |
 | [Integrations](integrations.md) | MCP server (stdio + SSE), Telegram bot, Slack bot, OpenRouter NL agent |
+| [Claude Code backend](claude-backend.md) | Claude Code harness for plain-language chat, `/backend`, and the API image |
 | [Slack setup](slack-setup.md) | Slack account, app, bot token, signing secret, and request URL |
 | [Testing](testing.md) | Test layout, fixtures, how to run, coverage targets |
 
@@ -27,7 +28,7 @@ California Sail is a sailing-conditions decision-support platform. It fetches re
 | API / webhooks | FastAPI + Uvicorn |
 | MCP server | FastMCP (`mcp[cli]`) |
 | Bot framework | python-telegram-bot, Slack Bolt |
-| NL agent | OpenRouter (Claude Haiku by default) via OpenAI-compat SDK |
+| NL agent | Claude Code harness by default; OpenRouter remains available via `/backend` |
 | Data | Pandas, NumPy |
 | Weather APIs | Open-Meteo (weather), Open-Meteo Marine (waves), NOAA CO-OPS (tides), NOAA NWS (warnings) |
 | Configuration | YAML files (`data/`) + `.env` / Secret Manager |

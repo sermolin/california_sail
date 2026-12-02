@@ -319,7 +319,7 @@ sequenceDiagram
    /telegram/webhook    /slack/events       MCP SSE or stdio
 ```
 
-Slack delivers slash commands, `app_mention` events, and direct messages to `POST /slack/events` on `california-sail-api`. The API reads `SLACK_BOT_TOKEN` and `SLACK_SIGNING_SECRET` from the environment, the same place it reads `TELEGRAM_BOT_TOKEN`. `scripts/deploy.sh` currently mounts only the Telegram secret; until both Slack values are present, that route returns 503 and the Slack channel stays off.
+Slack delivers slash commands, `app_mention` events, and direct messages to `POST /slack/events` on `california-sail-api`. The API reads `SLACK_BOT_TOKEN` and `SLACK_SIGNING_SECRET` from the environment, the same place it reads `TELEGRAM_BOT_TOKEN`. `scripts/deploy.sh` mounts all four API secrets. Until both Slack values exist in Secret Manager, that route returns 503 and the Slack channel stays off.
 
 ---
 

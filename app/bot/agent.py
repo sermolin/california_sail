@@ -1,8 +1,16 @@
-"""Natural-language agent for the California Sail Telegram bot.
+"""Natural-language agent for the California Sail Telegram and Slack bots.
 
-Connects to OpenRouter (OpenAI-compatible API) and uses the 8 existing
-app.mcp.tools functions as callable tools so the LLM can answer sailing
-questions in plain English.
+Two backends share one entry point, :func:`run_agent`.  A sailor's
+``/backend`` choice wins.  Otherwise ``AGENT_BACKEND`` selects the backend:
+
+``claude`` (default)
+    Claude Code harness (``claude -p``).  The deployer supplies
+    ``ANTHROPIC_API_KEY`` and a ``claude`` binary.  The harness calls the
+    same tools through a stdio MCP server.  Each chat user keeps a session
+    id so follow-up messages resume that conversation.
+``openrouter``
+    OpenAI-compatible tool loop against OpenRouter.  The model calls the
+    eight ``app.mcp.tools`` functions in-process.
 
 Usage
 -----
@@ -15,8 +23,11 @@ to clear a specific user's context (e.g. from a ``/reset`` command).
 
 Configuration (environment variables)
 --------------------------------------
-OPENROUTER_API_KEY   Required.  Key from https://openrouter.ai
-OPENROUTER_MODEL     Model slug (default: anthropic/claude-3-haiku)
+AGENT_BACKEND        ``claude`` (default) or ``openrouter``
+OPENROUTER_API_KEY   Required for the OpenRouter backend
+OPENROUTER_MODEL     Model slug (default: anthropic/claude-haiku-4.5)
+ANTHROPIC_API_KEY    Required for the Claude Code backend
+CLAUDE_BIN           Optional path to the ``claude`` binary
 AGENT_MAX_HISTORY    Max messages per user history window (default: 20)
 AGENT_TTL_MINUTES    Idle minutes before history expires (default: 30)
 """
@@ -25,7 +36,13 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
 import time
+from pathlib import Path
 from typing import Any
 
 import app.mcp.tools as _tools
@@ -37,7 +54,7 @@ _log = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 _OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
-_DEFAULT_MODEL = "anthropic/claude-3-haiku"
+_DEFAULT_MODEL = "anthropic/claude-haiku-4.5"
 _MAX_TOOL_ROUNDS = 8  # guard against runaway loops
 
 
@@ -346,12 +363,143 @@ _store = ConversationStore(
 # ---------------------------------------------------------------------------
 
 def reset_history(user_id: int) -> None:
-    """Clear the conversation history for a specific Telegram user."""
+    """Clear the conversation history for a specific Telegram or Slack user.
+
+    The sailor's ``/backend`` choice is kept.
+    """
     _store.reset(user_id)
+    _claude_sessions.reset(user_id)
+
+
+def normalize_backend(raw: str) -> str | None:
+    """Return ``openrouter`` or ``claude``, or ``None`` when ``raw`` is neither."""
+    value = raw.strip().lower()
+    if value in ("claude-code", "claude_code"):
+        value = "claude"
+    if value in ("openrouter", "claude"):
+        return value
+    return None
+
+
+def default_backend() -> str:
+    """Backend used when a sailor has not chosen one.
+
+    Raises
+    ------
+    RuntimeError
+        If ``AGENT_BACKEND`` is set to something other than the two names.
+    """
+    raw = os.environ.get("AGENT_BACKEND", "claude").strip() or "claude"
+    backend = normalize_backend(raw)
+    if backend is None:
+        raise RuntimeError(
+            "AGENT_BACKEND must be 'openrouter' or 'claude'. "
+            f"Got {raw!r}."
+        )
+    return backend
+
+
+# Per-sailor choice from /backend. Process-local, like the conversation store.
+# Idle expiry does not apply: a choice should still be there on the next message.
+_user_backends: dict[int, str] = {}
+
+
+def get_user_backend(user_id: int) -> str:
+    """Backend that will answer this sailor. Falls back to :func:`default_backend`."""
+    return _user_backends.get(user_id) or default_backend()
+
+
+def set_user_backend(user_id: int, raw: str) -> str:
+    """Remember this sailor's choice.
+
+    Raises
+    ------
+    ValueError
+        If ``raw`` is not ``openrouter`` or ``claude``.
+    """
+    backend = normalize_backend(raw)
+    if backend is None:
+        raise ValueError("Choose openrouter or claude.")
+    _user_backends[user_id] = backend
+    return backend
+
+
+def clear_user_backend(user_id: int) -> None:
+    """Forget a sailor's choice so the server default applies again."""
+    _user_backends.pop(user_id, None)
+
+
+def _program_found(path: str) -> bool:
+    candidate = Path(path)
+    if candidate.is_file() and os.access(candidate, os.X_OK):
+        return True
+    return shutil.which(path) is not None
+
+
+def backend_readiness(backend: str) -> tuple[bool, str]:
+    """Whether this process can run ``backend``, plus a secret-free explanation."""
+    if backend == "claude":
+        explicit = os.environ.get("CLAUDE_BIN", "").strip()
+        if explicit:
+            found = _program_found(explicit)
+        else:
+            found = shutil.which("claude") is not None
+        program = (
+            "Claude Code program found"
+            if found
+            else "Claude Code program not found"
+        )
+        key_set = bool(os.environ.get("ANTHROPIC_API_KEY", "").strip())
+        key = "ANTHROPIC_API_KEY is set" if key_set else "ANTHROPIC_API_KEY is missing"
+        return found and key_set, f"{program}. {key}."
+
+    model = os.environ.get("OPENROUTER_MODEL", _DEFAULT_MODEL).strip() or _DEFAULT_MODEL
+    key_set = bool(os.environ.get("OPENROUTER_API_KEY", "").strip())
+    key = "OPENROUTER_API_KEY is set" if key_set else "OPENROUTER_API_KEY is missing"
+    return key_set, f"Model {model}. {key}."
+
+
+def describe_active_backend(user_id: int) -> str:
+    """Say which technology will answer this sailor's next plain-language turn."""
+    chosen = _user_backends.get(user_id)
+    backend = chosen or default_backend()
+    source = "your choice for this chat" if chosen else "the server default"
+    ready, detail = backend_readiness(backend)
+    label = "Claude Code" if backend == "claude" else "OpenRouter"
+    state = "Ready" if ready else "Not ready"
+    if backend == "claude":
+        route = "The next plain-language question runs the Claude Code program on this server."
+    else:
+        route = "The next plain-language question calls OpenRouter on this server."
+    return (
+        f"This chat uses {label} ({source}).\n"
+        f"{state}: {detail}\n"
+        f"{route}\n"
+        "Change it with /backend openrouter or /backend claude."
+    )
+
+
+def apply_backend_command(user_id: int, argument: str) -> str:
+    """Reply text for ``/backend`` with an optional choice."""
+    argument = argument.strip()
+    if not argument:
+        return describe_active_backend(user_id)
+    try:
+        set_user_backend(user_id, argument)
+    except ValueError:
+        return "Usage: /backend openrouter  or  /backend claude"
+    return describe_active_backend(user_id)
 
 
 def run_agent(user_id: int, user_text: str) -> str:
-    """Run the agentic conversation loop for one user turn.
+    """Answer one user turn with that sailor's backend."""
+    if get_user_backend(user_id) == "claude":
+        return _run_claude(user_id, user_text)
+    return _run_openrouter(user_id, user_text)
+
+
+def _run_openrouter(user_id: int, user_text: str) -> str:
+    """Run the OpenRouter tool-calling loop for one user turn.
 
     Appends the user message to the per-user history, calls OpenRouter with
     all 8 tool schemas, executes any tool calls in-process, and returns the
@@ -427,3 +575,246 @@ def run_agent(user_id: int, user_text: str) -> str:
         "I ran into an issue fetching all the data I needed. "
         "Please try again or use a slash command like /compare sf-bay."
     )
+
+
+# ---------------------------------------------------------------------------
+# Claude Code harness
+# ---------------------------------------------------------------------------
+
+_MCP_SERVER = "california_sail"
+_CLAUDE_TIMEOUT_SECONDS = 180
+_SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,128}$")
+_SECRET_RE = re.compile(r"sk-[A-Za-z0-9_\-]{8,}")
+
+# Built-in harness tools a sailing chat must not receive.  The bot's working
+# directory still contains .env; denying these keeps a user message from
+# reading or executing anything on the host.
+_DENIED_TOOLS = (
+    "Bash",
+    "Read",
+    "Write",
+    "Edit",
+    "Glob",
+    "Grep",
+    "WebFetch",
+    "WebSearch",
+    "Task",
+    "NotebookEdit",
+    "Skill",
+)
+
+
+class SessionIdStore:
+    """In-memory map of chat user → Claude Code session id, with idle TTL."""
+
+    def __init__(self, ttl_minutes: int = 30) -> None:
+        self._ttl = ttl_minutes * 60
+        self._ids: dict[int, str] = {}
+        self._last_access: dict[int, float] = {}
+
+    def get(self, user_id: int) -> str | None:
+        self._evict_expired()
+        session_id = self._ids.get(user_id)
+        if session_id is not None:
+            self._last_access[user_id] = time.monotonic()
+        return session_id
+
+    def set(self, user_id: int, session_id: str) -> None:
+        self._ids[user_id] = session_id
+        self._last_access[user_id] = time.monotonic()
+
+    def reset(self, user_id: int) -> None:
+        self._ids.pop(user_id, None)
+        self._last_access.pop(user_id, None)
+
+    def _evict_expired(self) -> None:
+        now = time.monotonic()
+        expired = [uid for uid, seen in self._last_access.items() if now - seen > self._ttl]
+        for uid in expired:
+            self._ids.pop(uid, None)
+            self._last_access.pop(uid, None)
+
+
+_claude_sessions = SessionIdStore(ttl_minutes=_cfg_int("AGENT_TTL_MINUTES", 30))
+
+
+def _repo_root() -> Path:
+    """Directory that contains the ``app`` package."""
+    return Path(__file__).resolve().parents[2]
+
+
+def _redact(text: str) -> str:
+    return _SECRET_RE.sub("sk-…", text)
+
+
+def _claude_binary() -> str:
+    explicit = os.environ.get("CLAUDE_BIN", "").strip()
+    if explicit:
+        return explicit
+    found = shutil.which("claude")
+    if not found:
+        raise RuntimeError(
+            "Claude Code is not installed. Install it with "
+            "https://claude.ai/install.sh, or set AGENT_BACKEND=openrouter."
+        )
+    return found
+
+
+def _write_claude_config() -> tuple[Path, Path, Path]:
+    """Write the MCP config and the permission file the harness should use.
+
+    The MCP server is this process's Python, so a venv on macOS and the
+    image Python on Linux both see the installed packages.  Claude's own
+    working directory is a scratch folder that does not contain ``.env``.
+    """
+    support = Path(tempfile.gettempdir()) / "california-sail"
+    support.mkdir(parents=True, exist_ok=True)
+    work = support / "work"
+    work.mkdir(parents=True, exist_ok=True)
+
+    mcp_path = support / "mcp.json"
+    mcp_path.write_text(
+        json.dumps(
+            {
+                "mcpServers": {
+                    _MCP_SERVER: {
+                        "command": sys.executable,
+                        "args": ["-m", "app.mcp.server"],
+                        "env": {"PYTHONPATH": str(_repo_root())},
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    settings_path = support / "settings.json"
+    settings_path.write_text(
+        json.dumps(
+            {
+                "permissions": {
+                    "deny": list(_DENIED_TOOLS),
+                    "allow": [f"mcp__{_MCP_SERVER}__*"],
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    return mcp_path, settings_path, work
+
+
+def _claude_command(user_text: str, session_id: str | None) -> list[str]:
+    mcp_path, settings_path, _work = _write_claude_config()
+    allowed = ",".join(f"mcp__{_MCP_SERVER}__{name}" for name in _TOOL_FN)
+    command = [
+        _claude_binary(),
+        "--bare",
+        "-p",
+        user_text,
+        "--output-format",
+        "json",
+        "--permission-mode",
+        "dontAsk",
+        "--permission-prompts",
+        "none",
+        "--append-system-prompt",
+        _SYSTEM_PROMPT,
+        "--mcp-config",
+        str(mcp_path),
+        "--settings",
+        str(settings_path),
+        "--allowedTools",
+        allowed,
+    ]
+    if session_id and _SESSION_ID_RE.fullmatch(session_id):
+        command.extend(["--resume", session_id])
+    return command
+
+
+def _parse_claude_stdout(stdout: str) -> dict[str, Any]:
+    text = stdout.strip()
+    if not text:
+        raise RuntimeError("Claude Code returned an empty response.")
+    try:
+        parsed = json.loads(text)
+    except json.JSONDecodeError:
+        parsed = None
+        for line in reversed(text.splitlines()):
+            line = line.strip()
+            if not line.startswith("{"):
+                continue
+            try:
+                parsed = json.loads(line)
+                break
+            except json.JSONDecodeError:
+                continue
+    if not isinstance(parsed, dict):
+        raise RuntimeError("Claude Code returned a response that was not JSON.")
+    return parsed
+
+
+def _run_claude_once(command: list[str]) -> dict[str, Any]:
+    _mcp_path, _settings_path, work = _write_claude_config()
+    env = os.environ.copy()
+    env["DISABLE_AUTOUPDATER"] = "1"
+    env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1"
+    try:
+        completed = subprocess.run(
+            command,
+            cwd=work,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=_CLAUDE_TIMEOUT_SECONDS,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError("Claude Code took too long to answer.") from exc
+
+    if completed.returncode != 0:
+        detail = _redact((completed.stderr or completed.stdout or "").strip())
+        detail = detail[-500:] if detail else f"exit {completed.returncode}"
+        raise RuntimeError(f"Claude Code failed: {detail}")
+    return _parse_claude_stdout(completed.stdout)
+
+
+def _run_claude(user_id: int, user_text: str) -> str:
+    """Run one Claude Code turn and remember the session id for this user.
+
+    Raises
+    ------
+    RuntimeError
+        If the key or the ``claude`` binary is missing, or the harness fails.
+    """
+    api_key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
+    if not api_key:
+        raise RuntimeError(
+            "ANTHROPIC_API_KEY is not set. "
+            "Add it to your environment, or set AGENT_BACKEND=openrouter."
+        )
+
+    session_id = _claude_sessions.get(user_id)
+    try:
+        payload = _run_claude_once(_claude_command(user_text, session_id))
+    except RuntimeError:
+        if not session_id:
+            raise
+        # The on-disk transcript can disappear when the process restarts.
+        _claude_sessions.reset(user_id)
+        payload = _run_claude_once(_claude_command(user_text, None))
+
+    if payload.get("is_error"):
+        message = str(payload.get("result") or "Claude Code failed.")
+        raise RuntimeError(_redact(message))
+
+    new_session = str(payload.get("session_id") or "")
+    if _SESSION_ID_RE.fullmatch(new_session):
+        _claude_sessions.set(user_id, new_session)
+
+    reply = str(payload.get("result") or "").strip()
+    if not reply:
+        return (
+            "I couldn't put together a reply. "
+            "Please try again or use a slash command like /compare sf-bay."
+        )
+    return reply

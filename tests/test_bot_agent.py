@@ -8,6 +8,7 @@ All tests run fully offline:
 from __future__ import annotations
 
 import json
+import subprocess
 import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -18,9 +19,18 @@ from app.bot.agent import (
     TOOL_SCHEMAS,
     ConversationStore,
     _dispatch,
+    apply_backend_command,
+    clear_user_backend,
+    default_backend,
     reset_history,
     run_agent,
 )
+
+
+@pytest.fixture(autouse=True)
+def _openrouter_backend(monkeypatch):
+    """Keep existing tests on the web backend even if the shell selected Claude."""
+    monkeypatch.setenv("AGENT_BACKEND", "openrouter")
 
 
 # ---------------------------------------------------------------------------
@@ -315,3 +325,132 @@ class TestResetHistory:
 
         reset_history(500)
         assert _store.get(500) == []
+
+
+# ---------------------------------------------------------------------------
+# Claude Code backend
+# ---------------------------------------------------------------------------
+
+def _claude_completed(result: str, session_id: str = "session-abc-123") -> subprocess.CompletedProcess:
+    payload = json.dumps({"result": result, "session_id": session_id, "is_error": False})
+    return subprocess.CompletedProcess(args=["claude"], returncode=0, stdout=payload, stderr="")
+
+
+class TestClaudeBackend:
+    def test_missing_key(self, monkeypatch):
+        monkeypatch.setenv("AGENT_BACKEND", "claude")
+        monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+        with pytest.raises(RuntimeError, match="ANTHROPIC_API_KEY"):
+            run_agent(user_id=7, user_text="Where should I sail?")
+
+    def test_missing_binary(self, monkeypatch):
+        monkeypatch.setenv("AGENT_BACKEND", "claude")
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+        monkeypatch.delenv("CLAUDE_BIN", raising=False)
+        monkeypatch.setattr("app.bot.agent.shutil.which", lambda _name: None)
+        with pytest.raises(RuntimeError, match="not installed"):
+            run_agent(user_id=8, user_text="Where should I sail?")
+
+    def test_resume_uses_session_from_first_reply(self, monkeypatch):
+        monkeypatch.setenv("AGENT_BACKEND", "claude")
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+        monkeypatch.setenv("CLAUDE_BIN", "/usr/bin/claude")
+        reset_history(9)
+
+        first = _claude_completed("City Front is a GO.", "sess-user-9")
+        second = _claude_completed("Tomorrow looks like a MAYBE.", "sess-user-9")
+
+        with patch("app.bot.agent.subprocess.run", side_effect=[first, second]) as run:
+            assert run_agent(9, "Where on the Bay?") == "City Front is a GO."
+            assert run_agent(9, "And tomorrow?") == "Tomorrow looks like a MAYBE."
+
+        first_cmd = run.call_args_list[0].args[0]
+        second_cmd = run.call_args_list[1].args[0]
+        assert "--resume" not in first_cmd
+        assert second_cmd[second_cmd.index("--resume") + 1] == "sess-user-9"
+        assert "--bare" in first_cmd
+        assert "Bash" not in first_cmd[first_cmd.index("--allowedTools") + 1]
+
+    def test_reset_drops_session(self, monkeypatch):
+        monkeypatch.setenv("AGENT_BACKEND", "claude")
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+        monkeypatch.setenv("CLAUDE_BIN", "/usr/bin/claude")
+        reset_history(10)
+
+        with patch(
+            "app.bot.agent.subprocess.run",
+            side_effect=[
+                _claude_completed("First.", "sess-user-10"),
+                _claude_completed("Fresh.", "sess-user-10b"),
+            ],
+        ) as run:
+            run_agent(10, "First question")
+            reset_history(10)
+            run_agent(10, "New question")
+
+        fresh_cmd = run.call_args_list[1].args[0]
+        assert "--resume" not in fresh_cmd
+
+    def test_unknown_backend(self, monkeypatch):
+        monkeypatch.setenv("AGENT_BACKEND", "gemini")
+        with pytest.raises(RuntimeError, match="AGENT_BACKEND"):
+            run_agent(user_id=11, user_text="Hi")
+
+
+class TestBackendCommand:
+    def test_unset_env_defaults_to_claude(self, monkeypatch):
+        monkeypatch.delenv("AGENT_BACKEND", raising=False)
+        assert default_backend() == "claude"
+
+    def test_status_uses_server_default(self, monkeypatch):
+        monkeypatch.setenv("AGENT_BACKEND", "openrouter")
+        monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+        monkeypatch.setenv("OPENROUTER_MODEL", "anthropic/claude-haiku-4.5")
+        clear_user_backend(42)
+        text = apply_backend_command(42, "")
+        assert "OpenRouter" in text
+        assert "server default" in text
+        assert "Ready" in text
+        assert "calls OpenRouter" in text
+
+    def test_choice_overrides_server_default(self, monkeypatch):
+        monkeypatch.setenv("AGENT_BACKEND", "openrouter")
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+        monkeypatch.setenv("CLAUDE_BIN", "/usr/bin/claude")
+        clear_user_backend(43)
+        with patch("app.bot.agent._program_found", return_value=True):
+            switched = apply_backend_command(43, "claude")
+        assert "Claude Code" in switched
+        assert "your choice" in switched
+        assert "runs the Claude Code program" in switched
+        assert "Ready" in switched
+
+        completed = _claude_completed("Using Claude.", "sess-user-43")
+        with patch("app.bot.agent.subprocess.run", return_value=completed) as run:
+            assert run_agent(43, "Where on the Bay?") == "Using Claude."
+        assert "--bare" in run.call_args.args[0]
+        clear_user_backend(43)
+
+    def test_status_reports_missing_claude_program(self, monkeypatch):
+        monkeypatch.setenv("AGENT_BACKEND", "openrouter")
+        monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+        monkeypatch.delenv("CLAUDE_BIN", raising=False)
+        clear_user_backend(46)
+        apply_backend_command(46, "claude")
+        with patch("app.bot.agent.shutil.which", return_value=None):
+            text = apply_backend_command(46, "")
+        assert "Not ready" in text
+        assert "program not found" in text
+        assert "ANTHROPIC_API_KEY is missing" in text
+        clear_user_backend(46)
+
+    def test_invalid_choice(self):
+        clear_user_backend(44)
+        assert apply_backend_command(44, "gemini").startswith("Usage:")
+
+    def test_reset_keeps_choice(self):
+        clear_user_backend(45)
+        apply_backend_command(45, "claude")
+        reset_history(45)
+        assert "your choice for this chat" in apply_backend_command(45, "")
+        clear_user_backend(45)

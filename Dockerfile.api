@@ -4,6 +4,15 @@ FROM python:3.11-slim
 
 WORKDIR /app
 
+# Claude Code harness (Linux binary). The image never contains an API key;
+# Cloud Run or docker-compose injects ANTHROPIC_API_KEY at start.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends curl ca-certificates \
+    && curl -fsSL https://claude.ai/install.sh | bash -s stable \
+    && rm -rf /var/lib/apt/lists/*
+ENV PATH="/root/.local/bin:${PATH}"
+ENV DISABLE_AUTOUPDATER=1
+
 # Install dependencies first (layer caching)
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt

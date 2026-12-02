@@ -91,7 +91,7 @@ Calls `app.ui.layout.run()` which renders the full single-page application. The 
 | `reset_history(user_id)` | Clears the conversation for `user_id` |
 | `_dispatch(tool_name, args)` → `Any` | Calls the matching function in `app.mcp.tools` and returns the result |
 
-**Environment variables read:** `OPENROUTER_API_KEY`, `OPENROUTER_MODEL` (default: `anthropic/claude-3-haiku`), `AGENT_MAX_HISTORY`, `AGENT_TTL_MINUTES`.
+**Environment variables read:** `OPENROUTER_API_KEY`, `OPENROUTER_MODEL` (default: `anthropic/claude-haiku-4.5`), `AGENT_MAX_HISTORY`, `AGENT_TTL_MINUTES`.
 
 ---
 

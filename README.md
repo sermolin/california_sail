@@ -8,36 +8,28 @@ It fetches live weather, wave, and tidal data, scores every zone on a 0–100 **
 
 ## Live data sources
 
-
-| Source                                                  | Data                                                                            |
-| ------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| [Open-Meteo Weather](https://open-meteo.com/)           | Wind speed/gusts/direction, temperature, precipitation, cloud cover, visibility |
-| [Open-Meteo Marine](https://marine-api.open-meteo.com/) | Wave height, wave period, wave direction, swell height, sea level               |
-| [NOAA CO-OPS Tides](https://tidesandcurrents.noaa.gov/) | Hourly water-level predictions (US regions only)                                |
-| [NOAA NWS Alerts](https://www.weather.gov/)             | Active marine warnings — Small Craft Advisory, Gale Warning, etc. (US only)     |
-
+| Source | Data |
+|---|---|
+| [Open-Meteo Weather](https://open-meteo.com/) | Wind speed/gusts/direction, temperature, precipitation, cloud cover, visibility |
+| [Open-Meteo Marine](https://marine-api.open-meteo.com/) | Wave height, wave period, wave direction, swell height, sea level |
+| [NOAA CO-OPS Tides](https://tidesandcurrents.noaa.gov/) | Hourly water-level predictions (US regions only) |
+| [NOAA NWS Alerts](https://www.weather.gov/) | Active marine warnings — Small Craft Advisory, Gale Warning, etc. (US only) |
 
 All external calls use retry logic, timeouts, and Streamlit's `@st.cache_data` to minimise API load.
 
 ---
 
-
-
 ## Sailor profiles
 
 Choose your profile in the sidebar — it adjusts **all** scoring thresholds:
 
-
-| Profile               | Ideal wind | Gust gate | Wave gate | Vis gate | Chop sensitivity |
-| --------------------- | ---------- | --------- | --------- | -------- | ---------------- |
-| 🎓 School / Beginner  | 5–12 kt    | 20 kt     | 1.0 m     | 3.0 km   | High             |
-| ⛵ Cruiser *(default)* | 10–18 kt   | 30 kt     | 2.5 m     | 1.0 km   | Medium           |
-| 🏆 Racer              | 14–25 kt   | 35 kt     | 3.5 m     | 1.0 km   | Low              |
-
+| Profile | Ideal wind | Gust gate | Wave gate | Vis gate | Chop sensitivity |
+|---|---|---|---|---|---|
+| 🎓 School / Beginner | 5–12 kt | 20 kt | 1.0 m | 3.0 km | High |
+| ⛵ Cruiser *(default)* | 10–18 kt | 30 kt | 2.5 m | 1.0 km | Medium |
+| 🏆 Racer | 14–25 kt | 35 kt | 3.5 m | 1.0 km | Low |
 
 ---
-
-
 
 ## Sailability scoring formula (v3)
 
@@ -69,30 +61,22 @@ Verdict: GO ≥ 65 · MAYBE 35–64 · NO-GO < 35
 
 ---
 
-
-
 ## Running locally
-
-
 
 ### Prerequisites
 
-- Python 3.10+ (`mcp[cli]` requires ≥ 3.10)
+- Python 3.9+
 - [pip](https://pip.pypa.io/)
-
-
 
 ### Setup
 
 ```bash
-git clone https://github.com/sermolin/california_sail.git
+git clone <repository-url>
 cd california_sail
-python3 -m venv .venv
+python -m venv .venv
 source .venv/bin/activate     # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 ```
-
-
 
 ### Run
 
@@ -100,11 +84,9 @@ pip install -r requirements.txt
 streamlit run app/app.py
 ```
 
-Open **[http://localhost:8501](http://localhost:8501)** in your browser.
+Open **http://localhost:8501** in your browser.
 
 > **Note:** Run from your own terminal (not from inside Cursor's sandboxed shell) so that external API calls are not blocked by the IDE's proxy.
-
-
 
 ### Configuration
 
@@ -116,17 +98,13 @@ cp .env.example .env
 
 Key settings:
 
-
-| Variable               | Default | Description                         |
-| ---------------------- | ------- | ----------------------------------- |
-| `CACHE_TTL_SECONDS`    | `900`   | How long (s) to cache API responses |
-| `HTTP_TIMEOUT_SECONDS` | `8`     | Per-request timeout                 |
-| `HTTP_RETRIES`         | `3`     | Retry attempts on 5xx errors        |
-
+| Variable | Default | Description |
+|---|---|---|
+| `CACHE_TTL_SECONDS` | `900` | How long (s) to cache API responses |
+| `HTTP_TIMEOUT_SECONDS` | `8` | Per-request timeout |
+| `HTTP_RETRIES` | `3` | Retry attempts on 5xx errors |
 
 ---
-
-
 
 ## Project structure
 
@@ -170,64 +148,45 @@ california_sail/
 
 ---
 
-
-
 ## Sailing regions & zones
 
-
-
 ### San Francisco Bay
-
-
-| Zone                          | Lat/Lon           | Exposure  | Flood direction |
-| ----------------------------- | ----------------- | --------- | --------------- |
-| City Front                    | 37.808 / -122.435 | Open      | 55° (ENE)       |
-| Berkeley Olympic Circle       | 37.866 / -122.318 | Open      | 90° (E)         |
-| Raccoon Strait                | 37.873 / -122.460 | Channel   | 65° (ENE)       |
-| South Bay / Coyote Pt         | 37.594 / -122.319 | Sheltered | 160° (SSE)      |
-| Richmond / Point Richmond     | 37.913 / -122.378 | Open      | 75° (ENE)       |
-| Treasure Island / Central Bay | 37.825 / -122.371 | Open      | 85° (E)         |
-| Sausalito / Richardson Bay    | 37.859 / -122.485 | Sheltered | 70° (ENE)       |
-| Alameda / Oakland Estuary     | 37.773 / -122.276 | Sheltered | 135° (SE)       |
-
-
-
+| Zone | Lat/Lon | Exposure | Flood direction |
+|---|---|---|---|
+| City Front | 37.808 / -122.435 | Open | 55° (ENE) |
+| Berkeley Olympic Circle | 37.866 / -122.318 | Open | 90° (E) |
+| Raccoon Strait | 37.873 / -122.460 | Channel | 65° (ENE) |
+| South Bay / Coyote Pt | 37.594 / -122.319 | Sheltered | 160° (SSE) |
+| Richmond / Point Richmond | 37.913 / -122.378 | Open | 75° (ENE) |
+| Treasure Island / Central Bay | 37.825 / -122.371 | Open | 85° (E) |
+| Sausalito / Richardson Bay | 37.859 / -122.485 | Sheltered | 70° (ENE) |
+| Alameda / Oakland Estuary | 37.773 / -122.276 | Sheltered | 135° (SE) |
 
 ### Puget Sound (Seattle)
-
-
-| Zone                             | Lat/Lon           | Exposure  |
-| -------------------------------- | ----------------- | --------- |
-| Shilshole Bay                    | 47.688 / -122.407 | Open      |
-| Port Townsend                    | 48.113 / -122.759 | Open      |
-| Elliott Bay                      | 47.607 / -122.341 | Open      |
-| Possession Sound                 | 47.995 / -122.278 | Open      |
+| Zone | Lat/Lon | Exposure |
+|---|---|---|
+| Shilshole Bay | 47.688 / -122.407 | Open |
+| Port Townsend | 48.113 / -122.759 | Open |
+| Elliott Bay | 47.607 / -122.341 | Open |
+| Possession Sound | 47.995 / -122.278 | Open |
 | Bainbridge Island / Eagle Harbor | 47.622 / -122.515 | Sheltered |
-| Gig Harbor                       | 47.327 / -122.583 | Sheltered |
-| Des Moines / Three Tree Point    | 47.403 / -122.339 | Open      |
-
-
-
+| Gig Harbor | 47.327 / -122.583 | Sheltered |
+| Des Moines / Three Tree Point | 47.403 / -122.339 | Open |
 
 ### Sardinia
-
-
-| Zone                             | Lat/Lon        | Exposure  |
-| -------------------------------- | -------------- | --------- |
-| Costa Smeralda                   | 41.082 / 9.533 | Open      |
-| La Maddalena Archipelago         | 41.213 / 9.405 | Sheltered |
-| Bonifacio Strait                 | 41.370 / 9.150 | Channel   |
-| Gulf of Orosei / Cala Gonone     | 40.283 / 9.638 | Sheltered |
-| Cagliari Gulf                    | 39.182 / 9.122 | Open      |
-| Alghero                          | 40.570 / 8.316 | Open      |
-| Stintino / Asinara               | 40.935 / 8.228 | Open      |
-| Villasimius / Capo Carbonara     | 39.144 / 9.519 | Open      |
-| Carloforte / Isola di San Pietro | 39.149 / 8.307 | Open      |
-
+| Zone | Lat/Lon | Exposure |
+|---|---|---|
+| Costa Smeralda | 41.082 / 9.533 | Open |
+| La Maddalena Archipelago | 41.213 / 9.405 | Sheltered |
+| Bonifacio Strait | 41.370 / 9.150 | Channel |
+| Gulf of Orosei / Cala Gonone | 40.283 / 9.638 | Sheltered |
+| Cagliari Gulf | 39.182 / 9.122 | Open |
+| Alghero | 40.570 / 8.316 | Open |
+| Stintino / Asinara | 40.935 / 8.228 | Open |
+| Villasimius / Capo Carbonara | 39.144 / 9.519 | Open |
+| Carloforte / Isola di San Pietro | 39.149 / 8.307 | Open |
 
 ---
-
-
 
 ## Tests
 
@@ -239,8 +198,6 @@ pytest tests/ -q
 
 ---
 
-
-
 ## Docker
 
 ```bash
@@ -250,8 +207,6 @@ docker run -p 8501:8501 california-sail
 
 ---
 
-
-
 ## Deployment — Google Cloud Run (Phase 5)
 
 Deploys two Cloud Run services into GCP project `sermolin-2026`, region `us-west1`.
@@ -260,8 +215,6 @@ Deploys two Cloud Run services into GCP project `sermolin-2026`, region `us-west
 california-sail-ui   — Streamlit web UI (port 8501)
 california-sail-api  — FastAPI: Telegram webhook + MCP SSE (port 8080)
 ```
-
-
 
 ### One-time setup (run from your local terminal)
 
@@ -280,17 +233,13 @@ gcloud secrets create TELEGRAM_BOT_TOKEN --project=sermolin-2026
 echo -n "YOUR_TOKEN_HERE" | \
   gcloud secrets versions add TELEGRAM_BOT_TOKEN --data-file=- --project=sermolin-2026
 
-## TODO: update README here - need to reference deploy.md
-
-# 5. Grant the default compute Service Account access to the secret
+# 5. Grant the default compute SA access to the secret
 PROJECT_NUMBER=$(gcloud projects describe sermolin-2026 --format='value(projectNumber)')
 gcloud secrets add-iam-policy-binding TELEGRAM_BOT_TOKEN \
   --member="serviceAccount:${PROJECT_NUMBER}-compute@developer.gserviceaccount.com" \
   --role="roles/secretmanager.secretAccessor" \
   --project=sermolin-2026
 ```
-
-
 
 ### Deploy
 
@@ -304,13 +253,10 @@ gcloud secrets add-iam-policy-binding TELEGRAM_BOT_TOKEN \
 ```
 
 The deploy script automatically:
-
 - Builds images via `gcloud builds submit`
 - Pushes to Artifact Registry
 - Deploys to Cloud Run
 - Registers the Telegram webhook with the live service URL
-
-
 
 ### Local development with docker-compose
 
@@ -331,8 +277,6 @@ python -m app.bot.telegram
 
 ---
 
-
-
 ## Deployment — Streamlit Community Cloud
 
 1. Fork / push this repo to GitHub.
@@ -345,28 +289,22 @@ python -m app.bot.telegram
 
 ---
 
-
-
 ## Using as an MCP Server (Phase 4a)
 
 California Sail exposes its forecast services as an [MCP (Model Context Protocol)](https://modelcontextprotocol.io/) server.  Any MCP-aware AI agent — Cursor, Claude Desktop, OpenAI Agents SDK, or a future Telegram/Slack bot — can call the 8 tools below to get live sailing conditions.
 
 ### Available tools
 
-
-| Tool                      | Description                                       |
-| ------------------------- | ------------------------------------------------- |
-| `list_regions`            | List all regions (SF Bay, Puget Sound, Sardinia)  |
-| `list_zones`              | List sailing zones within a region                |
-| `list_profiles`           | List sailor profiles (school, cruiser, racer)     |
-| `get_zone_forecast`       | Fetch scored forecast for a zone                  |
-| `compare_zones_in_region` | Rank all zones in a region by sailability         |
-| `best_sail_windows`       | Find the top 3 best sailing time windows          |
-| `get_active_warnings`     | Get active NOAA marine warnings (US only)         |
-| `explain_score`           | Explain the sailability score for a specific hour |
-
-
-
+| Tool | Description |
+|---|---|
+| `list_regions` | List all regions (SF Bay, Puget Sound, Sardinia) |
+| `list_zones` | List sailing zones within a region |
+| `list_profiles` | List sailor profiles (school, cruiser, racer) |
+| `get_zone_forecast` | Fetch scored forecast for a zone |
+| `compare_zones_in_region` | Rank all zones in a region by sailability |
+| `best_sail_windows` | Find the top 3 best sailing time windows |
+| `get_active_warnings` | Get active NOAA marine warnings (US only) |
+| `explain_score` | Explain the sailability score for a specific hour |
 
 ### Transport modes
 
@@ -382,8 +320,6 @@ python -m app.mcp.server          # defaults to stdio
 python -m app.mcp.server --transport sse --port 8765
 # agents connect to: http://127.0.0.1:8765/sse
 ```
-
-
 
 ### Cursor configuration
 
@@ -431,8 +367,6 @@ Once connected, an agent can answer questions like:
 4. **"Why did Berkeley Olympic Circle score only 42?"** — agent calls `explain_score("berkeley-oc")` to get a plain-language breakdown.
 5. **"Compare all Sardinia zones for a racing sailor."** — agent calls `compare_zones_in_region("sardinia", profile_id="racer")`.
 
-
-
 ### Notes
 
 - The MCP server reads **no user state** — it is purely a forecast query service.
@@ -441,13 +375,11 @@ Once connected, an agent can answer questions like:
 
 ---
 
-
-
 ## Out of scope (deferred)
 
 - Paid tidal current data for Sardinia (Stormglass)
 - User accounts / persistent preferences / push notifications
 - Custom user-defined zones
 - Race-route planning / polar performance diagrams
+- Channel adapters (Telegram, Slack) — Phase 4b/4c
 - Authentication on the MCP HTTP transport — Phase 5 (GCP)
-

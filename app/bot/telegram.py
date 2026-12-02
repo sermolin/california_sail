@@ -14,12 +14,13 @@ Commands
 /warnings <region_id>      Active marine warnings (all regions)
 /explain <zone_id>         Score breakdown for the next hour
 /reset                     Clear your conversation history with the AI agent
+/backend [openrouter|claude]  Choose which AI answers plain-language chat
 
 Natural language
 ----------------
 Any plain-text message (not starting with /) is routed to the AI agent,
-which uses OpenRouter to understand the question and calls the forecast
-tools automatically.  Set OPENROUTER_API_KEY and OPENROUTER_MODEL in .env.
+which uses the configured backend to understand the question and calls the
+forecast tools.  Set AGENT_BACKEND and the matching API key in .env.
 
 Run modes
 ---------
@@ -45,7 +46,7 @@ from telegram.ext import (
 )
 
 import app.mcp.tools as _tools
-from app.bot.agent import reset_history, run_agent
+from app.bot.agent import apply_backend_command, reset_history, run_agent
 from app.bot.formatters import (
     format_compare,
     format_explain,
@@ -116,7 +117,8 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         "/warnings sf\\-bay — active marine warnings\n"
         "/explain city\\-front — score breakdown\n"
         "/profiles — list sailor profiles\n"
-        "/reset — clear conversation history\n\n"
+        "/reset — clear conversation history\n"
+        "/backend — show which AI this chat uses, or switch it\n\n"
         "Regions: `sf-bay` \\| `puget-sound` \\| `sardinia`\n"
         "Profiles: `school` \\| `cruiser` \\| `racer`"
     )
@@ -260,6 +262,15 @@ async def cmd_explain(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         await _reply_error(update, f"Could not explain score: {exc}")
 
 
+async def cmd_backend(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """/backend [openrouter|claude] — choose the plain-language backend."""
+    user = update.effective_user
+    chat = update.effective_chat
+    if not user or not chat:
+        return
+    await chat.send_message(apply_backend_command(user.id, _arg(context, 0)))
+
+
 async def cmd_reset(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """/reset — clear conversation history for this user."""
     user = update.effective_user
@@ -295,11 +306,12 @@ async def msg_fallback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     try:
         reply = await asyncio.to_thread(run_agent, user.id, text)
     except RuntimeError as exc:
-        # OPENROUTER_API_KEY not set — give a helpful nudge.
+        # Missing key or Claude Code binary — give a helpful nudge.
         _log.warning("Agent unavailable: %s", exc)
         await chat.send_message(
             "The AI agent is not configured yet.\n\n"
-            "Ask your admin to set OPENROUTER_API_KEY, or use slash commands:\n\n"
+            "Ask your admin to set AGENT_BACKEND and the matching API key, "
+            "or use slash commands:\n\n"
             "/compare sf-bay — rank all SF Bay zones\n"
             "/forecast city-front — forecast for a zone\n"
             "/warnings sf-bay — active marine warnings\n"
@@ -338,6 +350,7 @@ def build_application(token: str) -> Application:
     app.add_handler(CommandHandler("warnings", cmd_warnings))
     app.add_handler(CommandHandler("explain", cmd_explain))
     app.add_handler(CommandHandler("reset", cmd_reset))
+    app.add_handler(CommandHandler("backend", cmd_backend))
     # Catch-alls — must be registered last
     app.add_handler(CommandHandler("unknown", cmd_unknown))
     app.add_handler(MessageHandler(filters.COMMAND, cmd_unknown))

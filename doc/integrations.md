@@ -245,7 +245,7 @@ openai.chat.completions.create(
 | Env var | Default | Description |
 |---|---|---|
 | `OPENROUTER_API_KEY` | — | Required for NL mode |
-| `OPENROUTER_MODEL` | `anthropic/claude-3-haiku` | Any model on OpenRouter |
+| `OPENROUTER_MODEL` | `anthropic/claude-haiku-4.5` | Any model on OpenRouter |
 | `AGENT_MAX_HISTORY` | 20 | Max messages to keep per user |
 | `AGENT_TTL_MINUTES` | 30 | Conversation eviction timeout |
 
