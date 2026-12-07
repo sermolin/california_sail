@@ -17,7 +17,7 @@ California Sail is a sailing-conditions decision-support platform. It fetches re
 | [Claude Code backend](claude-backend.md) | Claude Code harness for plain-language chat, `/backend`, and the API image |
 | [Slack setup](slack-setup.md) | Slack account, app, bot token, signing secret, and request URL |
 | [Testing](testing.md) | Test layout, fixtures, how to run, coverage targets |
-
+| [Code reviews](reviews/core-path-review.md) | Review findings for scoring, forecast service, caching, and API |
 ---
 
 ## Technology stack
